@@ -1,0 +1,15 @@
+{
+  "name": "restroom-check-605",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Restroom check and reset log for Chili's #605",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute restroom-check-605 --remote --file=schema.sql",
+    "db:init:local": "wrangler d1 execute restroom-check-605 --local --file=schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

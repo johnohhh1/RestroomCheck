@@ -1,0 +1,28 @@
+name = "restroom-check-605"
+main = "src/worker.js"
+compatibility_date = "2025-09-01"
+
+# Static pages (scan, guest, board, report, admin, print) live in ./public
+[assets]
+directory = "./public"
+binding = "ASSETS"
+html_handling = "auto-trailing-slash"
+not_found_handling = "none"
+
+# Run `npx wrangler d1 create restroom-check-605` and paste the id it prints here
+[[d1_databases]]
+binding = "DB"
+database_name = "restroom-check-605"
+database_id = "PASTE_DATABASE_ID_HERE"
+
+# Every 5 minutes: overdue alerts + cleanup
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+TIMEZONE = "America/Detroit"
+STORE_NAME = "Chili's #605"
+
+# Secrets (set with `npx wrangler secret put NAME`, never put them in this file):
+#   APP_SECRET  - long random string, signs logins and scrambles PINs. Don't change it later.
+#   SETUP_CODE  - one-time code to create the first manager login
