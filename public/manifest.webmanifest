@@ -1,0 +1,17 @@
+{
+  "id": "/board",
+  "name": "Restroom Check · Chili's #605",
+  "short_name": "Restrooms",
+  "description": "Restroom checks, resets and issues for Chili's #605.",
+  "start_url": "/board",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#22235B",
+  "theme_color": "#22235B",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
