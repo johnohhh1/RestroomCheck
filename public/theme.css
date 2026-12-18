@@ -1,0 +1,425 @@
+/* Chili's 605 Ops Design System — inline this whole file into a <style> block. */
+
+:root {
+  /* palette */
+  --ch-red:       #E91B22;
+  --ch-navy:      #22235B;
+  --ch-gold:      #FFC60B;
+  --ch-tortilla:  #EEECE7;
+  --ch-white:     #FFFFFF;
+  --ch-ink:       #141413;
+  --ch-offwhite:  #FAF9F5;
+  --ch-warmgray:  #D4D2CD;
+  --ch-stone:     #A19F9A;
+  --ch-green:     #749E33;
+
+  /* semantic */
+  --ch-bg:        var(--ch-offwhite);
+  --ch-surface:   var(--ch-tortilla);
+  --ch-panel:     var(--ch-white);
+  --ch-text:      var(--ch-ink);
+  --ch-border:    var(--ch-navy);
+  --ch-hairline:  var(--ch-warmgray);
+  --ch-muted:     var(--ch-stone);
+  --ch-good:      var(--ch-green);
+  --ch-watch:     #B88A00;
+  --ch-good:      var(--ch-green);
+  --ch-miss:      var(--ch-red);
+  --ch-bad:       var(--ch-red);
+
+  /* tints */
+  --ch-tint-red:   rgba(233,27,34,.10);
+  --ch-tint-gold:  rgba(255,198,11,.22);
+  --ch-tint-green: rgba(116,158,51,.14);
+  --ch-tint-navy:  rgba(34,35,91,.08);
+
+  /* spacing — 4px base */
+  --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px; --sp-5: 20px;
+  --sp-6: 24px; --sp-8: 32px; --sp-10: 40px; --sp-12: 48px; --sp-16: 64px;
+
+  /* shape */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+  --ch-bw: 2px;
+  --ch-shadow: 0 2px 6px rgba(34,35,91,.12);
+  --ch-offset: 4px 4px 0 var(--ch-navy);
+
+  /* type */
+  /* team-facing display */
+  --ch-disp: 'Alfa Slab One', 'Roboto Slab ExtraBold', Rockwell, Georgia, serif;
+  /* leadership-facing display — set --ch-disp to this on dense reports */
+  --ch-slab: 'Roboto Slab', Rockwell, Bitter, Georgia, serif;
+  --ch-sans: Montserrat, Roboto, Arial, Helvetica, sans-serif;
+  --ch-measure: 68ch;
+  --ch-track-disp: .02em;
+  --ch-track-label: .06em;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ch-bg:      #141530;
+    --ch-surface: #1E1F47;
+    --ch-text:    #F2F1EC;
+    --ch-border:  #3A3B7A;
+    --ch-muted:   #A9A8B8;
+    --ch-watch:   var(--ch-gold);
+    --ch-shadow:  0 2px 8px rgba(0,0,0,.4);
+  }
+}
+:root[data-theme="dark"] {
+  --ch-bg:      #141530;
+  --ch-surface: #1E1F47;
+  --ch-text:    #F2F1EC;
+  --ch-border:  #3A3B7A;
+  --ch-muted:   #A9A8B8;
+  --ch-watch:   var(--ch-gold);
+  --ch-shadow:  0 2px 8px rgba(0,0,0,.4);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--ch-bg);
+  color: var(--ch-text);
+  font-family: var(--ch-sans);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.ch-page { max-width: 1100px; margin: 0 auto; padding: var(--sp-10); }
+.ch-section { margin-bottom: var(--sp-10); }
+.ch-prose { max-width: var(--ch-measure); }
+
+/* ---- PageHeader ---- */
+.ch-pagehead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--sp-4);
+  padding-bottom: var(--sp-3);
+  border-bottom: 3px solid var(--ch-navy);
+  margin-bottom: var(--sp-8);
+}
+.ch-eyebrow {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--ch-navy);
+}
+:root[data-theme="dark"] .ch-eyebrow { color: var(--ch-text); }
+.ch-eyebrow--muted { color: var(--ch-muted); }
+
+/* ---- Hero / title band ---- */
+.ch-hero {
+  background: var(--ch-navy);
+  color: var(--ch-white);
+  border-radius: var(--r-lg);
+  padding: var(--sp-8) var(--sp-6);
+  margin-bottom: var(--sp-6);
+}
+.ch-hero h1 {
+  font-family: var(--ch-disp);
+  font-weight: 800;
+  font-size: clamp(28px, 4.5vw, 44px);
+  line-height: 1.05;
+  margin: 0 0 var(--sp-3);
+  color: var(--ch-gold);
+  text-transform: uppercase;
+}
+.ch-hero p { margin: 0; color: rgba(255,255,255,.85); font-size: 15px; }
+
+/* ---- SectionTitle + Divider ---- */
+.ch-title {
+  font-family: var(--ch-disp);
+  font-weight: 800;
+  color: var(--ch-navy);
+  font-size: clamp(20px, 2.6vw, 28px);
+  line-height: 1.2;
+  margin: 0 0 var(--sp-2);
+}
+:root[data-theme="dark"] .ch-title { color: var(--ch-text); }
+.ch-rule {
+  width: 120px; height: 4px;
+  background: var(--ch-red);
+  border: 0; border-radius: 2px;
+  margin: 0 0 var(--sp-5);
+}
+.ch-rule--gold { background: var(--ch-gold); }
+.ch-rule--full { width: 100%; }
+
+/* ---- Cards ---- */
+.ch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--sp-4);
+}
+.ch-card {
+  background: var(--ch-surface);
+  border: var(--ch-bw) solid var(--ch-border);
+  border-radius: var(--r-md);
+  padding: var(--sp-6);
+  box-shadow: var(--ch-shadow);
+}
+.ch-card--offset { box-shadow: var(--ch-offset); }
+.ch-card--navy { background: var(--ch-navy); border-color: var(--ch-navy); color: #fff; }
+.ch-card--navy .ch-label { color: rgba(255,255,255,.8); }
+.ch-card--gold { background: var(--ch-gold); border-color: var(--ch-navy); color: var(--ch-navy); }
+.ch-card--gold .ch-label { color: rgba(34,35,91,.8); }
+.ch-card--good { border-left: 5px solid var(--ch-green); }
+.ch-card--miss,
+.ch-card--bad  { border-left: 5px solid var(--ch-miss); }
+
+/* ---- MetricRow ---- */
+.ch-metric .ch-label { margin: 0 0 var(--sp-1); }
+.ch-stat {
+  font-family: var(--ch-disp);
+  font-weight: 800;
+  font-size: clamp(26px, 3.4vw, 34px);
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  display: block;
+}
+.ch-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: var(--ch-track-label);
+  text-transform: uppercase;
+  color: var(--ch-muted);
+}
+.ch-plan {
+  margin: var(--sp-2) 0 0;
+  font-size: 13px;
+  color: var(--ch-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ch-note { margin: var(--sp-2) 0 0; font-size: 13px; color: var(--ch-muted); }
+
+/* ---- Chips ---- */
+.ch-chip {
+  display: inline-block;
+  background: var(--ch-tortilla);
+  color: var(--ch-navy);
+  border-radius: var(--r-pill);
+  padding: var(--sp-1) var(--sp-3);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.ch-chip--good  { background: var(--ch-tint-green); color: #4A6B1F; }
+.ch-chip--watch { background: var(--ch-tint-gold);  color: var(--ch-navy); }
+.ch-chip--bad   { background: var(--ch-tint-red);   color: var(--ch-red); }
+
+/* ---- Buttons — one red per page ---- */
+.ch-btn {
+  display: inline-block;
+  background: var(--ch-red);
+  color: #fff;
+  border: var(--ch-bw) solid var(--ch-navy);
+  border-radius: var(--r-pill);
+  padding: 10px var(--sp-6);
+  font-family: var(--ch-sans);
+  font-weight: 700;
+  font-size: 15px;
+  cursor: pointer;
+  text-decoration: none;
+}
+.ch-btn:hover { filter: brightness(.93); }
+.ch-btn--secondary { background: var(--ch-surface); color: var(--ch-navy); }
+.ch-btn--ghost { background: transparent; border-color: transparent; color: var(--ch-navy); }
+:root[data-theme="dark"] .ch-btn--secondary,
+:root[data-theme="dark"] .ch-btn--ghost { color: var(--ch-text); }
+
+/* ---- Fields ---- */
+.ch-input, .ch-select {
+  width: 100%;
+  background: var(--ch-surface);
+  color: var(--ch-text);
+  border: var(--ch-bw) solid var(--ch-border);
+  border-radius: var(--r-sm);
+  padding: 10px var(--sp-3);
+  font-family: var(--ch-sans);
+  font-size: 15px;
+}
+.ch-input:focus, .ch-select:focus { outline: 3px solid var(--ch-tint-gold); outline-offset: 1px; }
+.ch-dropzone {
+  border: 2px dashed var(--ch-border);
+  border-radius: var(--r-md);
+  background: var(--ch-tint-navy);
+  padding: var(--sp-10);
+  text-align: center;
+  color: var(--ch-muted);
+}
+
+/* ---- Callouts ---- */
+.ch-callout {
+  background: var(--ch-tint-gold);
+  border: var(--ch-bw) solid var(--ch-navy);
+  border-radius: var(--r-md);
+  padding: var(--sp-4) var(--sp-5);
+  margin: var(--sp-5) 0;
+}
+.ch-action {
+  background: var(--ch-tint-red);
+  border-left: 5px solid var(--ch-red);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  padding: var(--sp-4) var(--sp-5);
+  margin: var(--sp-5) 0;
+}
+.ch-catch {
+  background: var(--ch-surface);
+  border-left: 4px solid var(--ch-green);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  padding: var(--sp-4) var(--sp-5);
+  margin: var(--sp-5) 0;
+}
+
+/* ---- DataTable ---- */
+.ch-tablewrap { overflow-x: auto; }
+.ch-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--ch-surface);
+  border: var(--ch-bw) solid var(--ch-border);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.ch-table thead th {
+  background: var(--ch-navy);
+  color: #fff;
+  text-align: left;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 2px solid var(--ch-red);
+  white-space: nowrap;
+}
+.ch-table .ch-subhead td {
+  background: var(--ch-gold);
+  color: var(--ch-navy);
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.ch-table td { padding: 11px var(--sp-4); border-top: 1px solid var(--ch-hairline); }
+.ch-table tbody tr:nth-child(even):not(.ch-subhead) { background: rgba(238,236,231,.55); }
+:root[data-theme="dark"] .ch-table tbody tr:nth-child(even):not(.ch-subhead) { background: rgba(255,255,255,.04); }
+.ch-table .num { text-align: right; }
+.ch-table .status { text-align: center; }
+.ch-table tfoot td { font-weight: 700; color: var(--ch-navy); border-top: 2px solid var(--ch-navy); }
+:root[data-theme="dark"] .ch-table tfoot td { color: var(--ch-text); }
+
+/* ---- Performance states ---- */
+.is-good  { color: var(--ch-good);  font-weight: 700; font-variant-numeric: tabular-nums; }
+.is-watch { color: var(--ch-watch); font-weight: 700; font-variant-numeric: tabular-nums; }
+.is-miss,
+.is-bad   { color: var(--ch-miss);   font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* ---- Footer ---- */
+.ch-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  border-top: 3px solid var(--ch-navy);
+  padding-top: var(--sp-3);
+  margin-top: var(--sp-12);
+  font-size: 12px;
+  color: var(--ch-muted);
+}
+.ch-footer strong { color: var(--ch-navy); }
+:root[data-theme="dark"] .ch-footer strong { color: var(--ch-text); }
+
+/* ---- Tile band (team-facing only, one per page) ---- */
+.ch-tileband {
+  height: 48px;
+  background-image: url("patterns/tile-band.svg");
+  background-repeat: repeat-x;
+  background-size: auto 48px;
+  border-radius: var(--r-sm);
+}
+.ch-tileband--thin { height: 28px; background-size: auto 28px; }
+
+/* ---- Badge / coaster ---- */
+.ch-badge {
+  aspect-ratio: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: var(--sp-3);
+  text-align: center;
+  background: var(--ch-navy);
+  border: 8px solid var(--ch-navy);
+  outline: 2px solid var(--ch-gold);
+  outline-offset: -14px;
+  border-radius: 10%;
+  padding: var(--sp-10);
+  color: #fff;
+}
+.ch-badge h2 {
+  font-family: var(--ch-disp);
+  font-weight: 800;
+  text-transform: uppercase;
+  color: var(--ch-gold);
+  font-size: clamp(22px, 4vw, 40px);
+  line-height: .95;
+  margin: 0;
+}
+.ch-badge p {
+  margin: 0;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  font-size: clamp(11px, 1.6vw, 15px);
+}
+.ch-badge img { width: 22%; height: auto; }
+/* Accent frames are per-piece requests, never the default. Green in particular
+   is a garnish everywhere else in this system — see references/brand-assets.md. */
+.ch-badge--frame-gold  { border-color: var(--ch-gold); }
+.ch-badge--frame-red   { border-color: var(--ch-red); }
+.ch-badge--frame-green { border-color: var(--ch-green); }
+
+/* ---- Full-width band: red or navy, gold headline, white body ---- */
+.ch-band {
+  background: var(--ch-navy);
+  color: #fff;
+  text-align: center;
+  padding: var(--sp-10) var(--sp-6);
+  border-radius: var(--r-lg);
+  margin: var(--sp-10) 0;
+}
+.ch-band--red { background: var(--ch-red); }
+.ch-band--gold { background: var(--ch-gold); color: var(--ch-navy); }
+.ch-band h2 {
+  font-family: var(--ch-disp);
+  text-transform: uppercase;
+  letter-spacing: var(--ch-track-disp);
+  line-height: .92;
+  color: var(--ch-gold);
+  margin: 0 0 var(--sp-2);
+  font-size: clamp(24px, 4vw, 44px);
+}
+.ch-band--gold h2 { color: var(--ch-navy); }
+.ch-band p { margin: 0; }
+
+/* ---- Status dot: scan + word + print-safe ---- */
+.ch-status { display: inline-flex; align-items: center; gap: var(--sp-2); font-weight: 700; }
+.ch-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.ch-dot--good  { background: var(--ch-good); }
+.ch-dot--watch { background: var(--ch-gold); }
+.ch-dot--miss  { background: var(--ch-miss); }
+
+/* ---- Fine print ---- */
+.ch-fine { font-size: 11px; color: var(--ch-stone); }
+
+img { max-width: 100%; height: auto; }

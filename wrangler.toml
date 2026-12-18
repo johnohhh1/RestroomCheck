@@ -9,13 +9,12 @@ binding = "ASSETS"
 html_handling = "auto-trailing-slash"
 not_found_handling = "none"
 
-# Run `npx wrangler d1 create restroom-check-605` and paste the id it prints here
 [[d1_databases]]
 binding = "DB"
 database_name = "restroom-check-605"
-database_id = "PASTE_DATABASE_ID_HERE"
+database_id = "53f359f6-a42a-4089-9553-b7b849c74533"
 
-# Every 5 minutes: overdue alerts + cleanup
+# Every 5 minutes: overdue alerts (old photos and login counters get cleaned up once a day)
 [triggers]
 crons = ["*/5 * * * *"]
 

@@ -1,0 +1,29 @@
+.rc-print-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px; margin-top: 18px; }
+.rc-qr-card {
+  background: #fff;
+  color: #22235B;
+  border: 3px solid #22235B;
+  border-radius: 14px;
+  padding: 18px 18px 16px;
+  text-align: center;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.rc-qr-eyebrow { display: block; font: 800 12px var(--ch-sans); letter-spacing: .12em; text-transform: uppercase; color: #22235B; }
+.rc-qr-title {
+  font-family: var(--ch-disp); font-weight: 400; text-transform: uppercase; letter-spacing: .02em;
+  font-size: 26px; line-height: 1; margin: 8px 0 10px; color: #22235B;
+  padding-bottom: 10px; border-bottom: 4px solid #E91B22;
+}
+.rc-qr { width: 62%; margin: 6px auto 6px; }
+.rc-qr svg { width: 100%; height: auto; display: block; }
+.rc-qr-text { margin: 6px 0 0; font: 600 14px/1.35 var(--ch-sans); color: #22235B; }
+
+@media print {
+  @page { size: letter; margin: 0.4in; }
+  body { background: #fff; }
+  .rc-noprint { display: none !important; }
+  .rc-wide { padding: 0; max-width: none; }
+  .rc-print-grid { grid-template-columns: 1fr 1fr; gap: 0.3in; margin: 0; }
+  .rc-qr-card { padding: 0.2in; }
+}
