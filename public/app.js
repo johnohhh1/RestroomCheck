@@ -78,17 +78,35 @@
     return RC.el('span', { class: 'ch-status' }, RC.el('span', { class: `ch-dot ch-dot--${st}` }), `${v}%`);
   };
 
+  // A PIN box with a Show/Hide button. Starts hidden unless visible: true.
+  // Uses a text box with a numeric keypad (not a password box) so browsers don't try to autofill saved passwords.
+  let pinSeq = 0;
+  RC.pinInput = function ({ id = `rc-pin-${++pinSeq}`, label = 'PIN', placeholder = 'PIN', visible = false, maxlength = 6 } = {}) {
+    const input = RC.el('input', {
+      id, class: 'ch-input rc-pin', type: 'text', inputmode: 'numeric', pattern: '[0-9]*',
+      autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: String(maxlength),
+      placeholder, 'aria-label': label,
+    });
+    const toggle = RC.el('button', { class: 'rc-show', type: 'button', 'aria-controls': id });
+    const set = (show) => {
+      input.classList.toggle('rc-masked', !show);
+      toggle.textContent = show ? 'Hide' : 'Show';
+      toggle.setAttribute('aria-pressed', String(show));
+    };
+    toggle.addEventListener('click', () => { set(input.classList.contains('rc-masked')); input.focus(); });
+    input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, '').slice(0, maxlength); });
+    set(visible);
+    return { id, input, wrap: RC.el('div', { class: 'rc-pinwrap' }, input, toggle) };
+  };
+
   // PIN sign-in form. Calls onDone(me) after a good PIN.
   RC.pinForm = function ({ title = 'Enter your PIN', sub = '', onDone }) {
-    const input = RC.el('input', {
-      class: 'ch-input rc-pin', type: 'password', inputmode: 'numeric', pattern: '[0-9]*',
-      autocomplete: 'off', maxlength: '6', 'aria-label': 'PIN', placeholder: '\u2022\u2022\u2022\u2022',
-    });
-    const btn = RC.el('button', { class: 'ch-btn rc-block', type: 'submit' }, 'Go');
+    const { input, wrap } = RC.pinInput({ label: 'PIN', placeholder: 'Your PIN' });
+    const btn = RC.el('button', { class: 'ch-btn rc-block', type: 'submit' }, 'Sign in');
     const form = RC.el('form', { class: 'rc-card rc-stack' },
       RC.el('h2', { class: 'rc-h2' }, title),
       sub ? RC.el('p', { class: 'rc-sub' }, sub) : null,
-      input, btn);
+      wrap, btn);
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const pin = input.value.trim();
