@@ -117,6 +117,7 @@ async function route(req, env, ctx) {
   }
   if (p === '/api/admin' && method === 'GET') return adminData(env, s);
   if (p === '/api/admin/members' && method === 'POST') return addMember(req, env);
+  if (p === '/api/admin/members/bulk' && method === 'POST') return addMembersBulk(req, env);
   if ((m = p.match(/^\/api\/admin\/members\/(\d+)$/)) && method === 'POST') return editMember(req, env, me, +m[1]);
   if (p === '/api/admin/restrooms' && method === 'POST') return addRestroom(req, env);
   if ((m = p.match(/^\/api\/admin\/restrooms\/(\d+)$/)) && method === 'POST') return editRestroom(req, env, +m[1]);
@@ -263,18 +264,32 @@ async function login(req, env) {
   if ((await countRecent(env, key, 15 * MIN)) >= 20) throw new HttpError(429, 'Too many wrong PINs. Wait 15 minutes.');
   const b = await readJson(req);
   const pin = clean(b.pin, 10);
-  if (!/^\d{4}(\d{2})?$/.test(pin)) {
-    await bump(env, key);
-    throw new HttpError(401, 'That PIN didn\u2019t work.');
-  }
-  const member = await env.DB.prepare('SELECT id, name, role FROM members WHERE pin_hash=? AND active=1')
-    .bind(await pinHash(env, pin)).first();
-  if (!member) {
-    await bump(env, key);
-    throw new HttpError(401, 'That PIN didn\u2019t work.');
+  const bad = async () => { await bump(env, key); throw new HttpError(401, 'That PIN didn\u2019t work.'); };
+  let member = null;
+  if (/^\d{6}$/.test(pin)) {
+    // Managers each have their own 6-digit PIN
+    member = await env.DB.prepare('SELECT id, name, role FROM members WHERE pin_hash=? AND active=1')
+      .bind(await pinHash(env, pin)).first();
+    if (!member) return bad();
+  } else if (/^\d{4}$/.test(pin)) {
+    // Hosts, bussers and runners share one team PIN, then tap their name
+    const s = await getSettings(env);
+    if (!s.team_pin || pin !== s.team_pin) return bad();
+    const memberId = Number(b.member);
+    if (!memberId) {
+      const { results } = await env.DB.prepare("SELECT id, name FROM members WHERE role='team' AND active=1 ORDER BY name COLLATE NOCASE").all();
+      return json({ pick: results });
+    }
+    member = await env.DB.prepare("SELECT id, name, role FROM members WHERE id=? AND role='team' AND active=1").bind(memberId).first();
+    if (!member) throw new HttpError(404, 'Pick your name from the list.');
+  } else {
+    return bad();
   }
   return json({ me: member }, 200, { 'set-cookie': sessionCookie(await makeSession(env, member), SESSION_MS / 1000) });
 }
+
+// Team members don't have their own PIN; this fills the unique column with something no PIN can match.
+const noPin = () => 'none:' + randomToken();
 
 // ---------------------------------------------------------------- settings
 
@@ -295,6 +310,7 @@ async function getSettings(env) {
     shift_split: raw.shift_split || '16:00',
     alerts_on: raw.alerts_on === '1',
     ntfy_url: raw.ntfy_url || '',
+    team_pin: raw.team_pin || '',
   };
 }
 
@@ -339,6 +355,11 @@ async function saveSettings(req, env) {
     out.items = JSON.stringify(items);
   }
   if (b.alerts_on !== undefined) out.alerts_on = b.alerts_on ? '1' : '0';
+  if (b.team_pin !== undefined) {
+    const tp = clean(b.team_pin, 10);
+    if (!/^\d{4}$/.test(tp)) throw new HttpError(400, 'The team PIN needs to be exactly 4 numbers.');
+    out.team_pin = tp;
+  }
   if (b.ntfy_url !== undefined) {
     const u = clean(b.ntfy_url, 300);
     if (u && !/^https:\/\/[^\s]+$/.test(u)) throw new HttpError(400, 'The alert link has to start with https://');
@@ -748,20 +769,41 @@ async function addMember(req, env) {
   const name = clean(b.name, 40);
   const role = b.role === 'manager' ? 'manager' : 'team';
   if (!name) throw new HttpError(400, 'Enter a name.');
+  if (role === 'team') {
+    // Team members sign in with the shared team PIN, then tap their name
+    await env.DB.prepare("INSERT INTO members (name, role, pin_hash, active, created_at) VALUES (?, 'team', ?, 1, ?)")
+      .bind(name, noPin(), Date.now()).run();
+    return json({ ok: true, name, pin: null });
+  }
   let pin = clean(b.pin, 10);
   if (pin) {
-    if (!validPin(pin, role)) throw new HttpError(400, role === 'manager' ? 'Manager PINs are 6 digits.' : 'Team PINs are 4 digits.');
+    if (!validPin(pin, role)) throw new HttpError(400, 'Manager PINs are 6 digits.');
   } else {
     pin = await uniquePin(env, role);
   }
   try {
-    await env.DB.prepare('INSERT INTO members (name, role, pin_hash, active, created_at) VALUES (?, ?, ?, 1, ?)')
-      .bind(name, role, await pinHash(env, pin), Date.now()).run();
+    await env.DB.prepare("INSERT INTO members (name, role, pin_hash, active, created_at) VALUES (?, 'manager', ?, 1, ?)")
+      .bind(name, await pinHash(env, pin), Date.now()).run();
   } catch (e) {
-    if (String(e).includes('UNIQUE')) throw new HttpError(409, 'Someone already has that PIN. Leave it blank to get a new one.');
+    if (String(e).includes('UNIQUE')) throw new HttpError(409, 'Another manager already has that PIN. Leave it blank to get a new one.');
     throw e;
   }
   return json({ ok: true, name, pin });
+}
+
+// Paste a list of names (one per line); adds team members, skipping names already on the list.
+async function addMembersBulk(req, env) {
+  const b = await readJson(req, 20_000);
+  const names = [...new Set((Array.isArray(b.names) ? b.names : []).map((n) => clean(n, 40)).filter(Boolean))];
+  if (!names.length) throw new HttpError(400, 'Paste at least one name.');
+  if (names.length > 150) throw new HttpError(400, 'Add 150 names or fewer at a time.');
+  const { results } = await env.DB.prepare('SELECT name FROM members').all();
+  const have = new Set(results.map((r) => r.name.toLowerCase()));
+  const now = Date.now();
+  const stmt = env.DB.prepare("INSERT INTO members (name, role, pin_hash, active, created_at) VALUES (?, 'team', ?, 1, ?)");
+  const fresh = names.filter((n) => !have.has(n.toLowerCase()));
+  if (fresh.length) await env.DB.batch(fresh.map((n) => stmt.bind(n, noPin(), now)));
+  return json({ ok: true, added: fresh.length, skipped: names.length - fresh.length });
 }
 
 async function editMember(req, env, me, id) {
@@ -771,6 +813,7 @@ async function editMember(req, env, me, id) {
   const otherManagers = async () => (await env.DB.prepare("SELECT COUNT(*) AS c FROM members WHERE role='manager' AND active=1 AND id<>?").bind(id).first()).c;
 
   if (b.action === 'reset') {
+    if (target.role !== 'manager') throw new HttpError(400, 'Team members use the shared team PIN.');
     const pin = await uniquePin(env, target.role);
     await env.DB.prepare('UPDATE members SET pin_hash=? WHERE id=?').bind(await pinHash(env, pin), id).run();
     return json({ ok: true, name: target.name, pin });
@@ -788,9 +831,14 @@ async function editMember(req, env, me, id) {
     const role = b.role === 'manager' ? 'manager' : 'team';
     if (role === target.role) return json({ ok: true });
     if (target.role === 'manager' && (await otherManagers()) === 0) throw new HttpError(400, 'Keep at least one manager.');
-    // PIN length changes with the role, so issue a fresh one
-    const pin = await uniquePin(env, role);
-    await env.DB.prepare('UPDATE members SET role=?, pin_hash=? WHERE id=?').bind(role, await pinHash(env, pin), id).run();
+    if (role === 'team') {
+      // Back to the shared team PIN
+      await env.DB.prepare("UPDATE members SET role='team', pin_hash=? WHERE id=?").bind(noPin(), id).run();
+      return json({ ok: true });
+    }
+    // New manager: give them their own 6-digit PIN
+    const pin = await uniquePin(env, 'manager');
+    await env.DB.prepare("UPDATE members SET role='manager', pin_hash=? WHERE id=?").bind(await pinHash(env, pin), id).run();
     return json({ ok: true, name: target.name, pin });
   }
   if (b.action === 'rename') {

@@ -99,23 +99,26 @@
     return { id, input, wrap: RC.el('div', { class: 'rc-pinwrap' }, input, toggle) };
   };
 
-  // PIN sign-in form. Calls onDone(me) after a good PIN.
+  // PIN sign-in. Managers: their own 6-digit PIN. Team: the shared 4-digit team PIN, then tap their name.
   RC.pinForm = function ({ title = 'Enter your PIN', sub = '', onDone }) {
-    const { input, wrap } = RC.pinInput({ label: 'PIN', placeholder: 'Your PIN' });
-    const btn = RC.el('button', { class: 'ch-btn rc-block', type: 'submit' }, 'Sign in');
+    const { input, wrap } = RC.pinInput({ label: 'PIN', placeholder: 'PIN' });
+    const btn = RC.el('button', { class: 'ch-btn rc-block', type: 'submit' }, 'Next');
     const form = RC.el('form', { class: 'rc-card rc-stack' },
       RC.el('h2', { class: 'rc-h2' }, title),
       sub ? RC.el('p', { class: 'rc-sub' }, sub) : null,
       wrap, btn);
+    const holder = RC.el('div', {}, form);
+    const back = () => { holder.replaceChildren(form); input.value = ''; setTimeout(() => input.focus(), 30); };
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const pin = input.value.trim();
-      if (!/^\d{4}(\d{2})?$/.test(pin)) { RC.toast('PINs are 4 digits (team) or 6 digits (managers).', true); input.focus(); return; }
+      if (!/^\d{4}(\d{2})?$/.test(pin)) { RC.toast('The team PIN is 4 numbers. Manager PINs are 6.', true); input.focus(); return; }
       btn.disabled = true;
       try {
         const r = await RC.api('/api/login', { method: 'POST', body: { pin } });
         RC.hideToast();
-        onDone(r.me);
+        if (r.pick) holder.replaceChildren(RC.namePicker(pin, r.pick, onDone, back));
+        else onDone(r.me);
       } catch (e) {
         RC.toast(e.message, true);
         input.value = '';
@@ -125,7 +128,48 @@
       }
     });
     setTimeout(() => input.focus(), 50);
-    return form;
+    return holder;
+  };
+
+  RC.namePicker = function (pin, people, onDone, back) {
+    const backBtn = RC.el('button', { class: 'ch-btn ch-btn--ghost', type: 'button', onclick: back }, 'Back');
+    if (!people.length) {
+      return RC.el('div', { class: 'rc-card rc-stack' },
+        RC.el('h2', { class: 'rc-h2' }, 'No names yet'),
+        RC.el('p', { class: 'rc-sub' }, 'Nobody has been added to the team list. Ask a manager to add you.'),
+        backBtn);
+    }
+    const filter = RC.el('input', {
+      class: 'ch-input', type: 'search', placeholder: 'Start typing your name', 'aria-label': 'Find your name',
+      autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false',
+    });
+    const list = RC.el('div', { class: 'rc-names' }, people.map((p) => {
+      const b = RC.el('button', { class: 'rc-choice', type: 'button', 'data-name': p.name.toLowerCase() }, p.name);
+      b.addEventListener('click', async () => {
+        list.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+        b.textContent = `Signing in as ${p.name}\u2026`;
+        try {
+          const r = await RC.api('/api/login', { method: 'POST', body: { pin, member: p.id } });
+          onDone(r.me);
+        } catch (e) {
+          RC.toast(e.message, true);
+          b.textContent = p.name;
+          list.querySelectorAll('button').forEach((x) => { x.disabled = false; });
+        }
+      });
+      return b;
+    }));
+    const none = RC.el('p', { class: 'rc-sub', hidden: true }, 'No match. Check the spelling, or ask a manager to add you.');
+    filter.addEventListener('input', () => {
+      const q = filter.value.trim().toLowerCase();
+      let shown = 0;
+      list.querySelectorAll('button').forEach((b) => { const ok = !q || b.dataset.name.includes(q); b.hidden = !ok; if (ok) shown++; });
+      none.hidden = shown > 0;
+    });
+    return RC.el('div', { class: 'rc-card rc-stack' },
+      RC.el('h2', { class: 'rc-h2' }, 'Tap your name'),
+      people.length > 8 ? filter : null,
+      list, none, backBtn);
   };
 
   // For manager pages: returns me, or sends the browser to sign in.

@@ -51,8 +51,8 @@
 
   function login() {
     return RC.pinForm({
-      title: 'Enter your PIN',
-      sub: 'Your 4-digit team PIN.',
+      title: 'Enter the team PIN',
+      sub: 'Then tap your name. This phone remembers you for the shift.',
       onDone: () => load(),
     });
   }

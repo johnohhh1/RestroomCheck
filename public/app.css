@@ -262,3 +262,8 @@ textarea.ch-input { min-height: 84px; resize: vertical; }
 .rc-err { margin: 8px 0 0; color: var(--ch-red); font-weight: 800; font-size: 14px; }
 .rc-step .ch-input { font-size: 17px; }
 .rc-step .rc-pinwrap .rc-pin { font-size: 24px; }
+
+/* ---- Name picker ---- */
+.rc-names { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; padding: 2px; }
+@media (min-width: 520px) { .rc-names { grid-template-columns: 1fr 1fr; } }
+.rc-names .rc-choice { min-height: 54px; }

@@ -12,24 +12,61 @@
 
   // ---------- Team
   const newName = el('input', { class: 'ch-input', type: 'text', maxlength: '40', placeholder: 'First and last name' });
-  const newRole = el('select', { class: 'ch-select' }, el('option', { value: 'team' }, 'Team (4-digit PIN)'), el('option', { value: 'manager' }, 'Manager (6-digit PIN)'));
-  const newPin = el('input', { class: 'ch-input', type: 'text', inputmode: 'numeric', maxlength: '6', placeholder: 'Leave blank to auto-pick' });
-  const addMemberBtn = el('button', { class: 'ch-btn ch-btn--secondary', type: 'submit' }, 'Add to team');
+  const newRole = el('select', { class: 'ch-select' }, el('option', { value: 'team' }, 'Team (uses the team PIN)'), el('option', { value: 'manager' }, 'Manager (own 6-digit PIN)'));
+  const newPin = el('input', { class: 'ch-input', type: 'text', inputmode: 'numeric', maxlength: '6', placeholder: 'Blank = auto-pick' });
+  const pinField = el('label', { hidden: true }, el('span', { class: 'rc-label' }, 'Manager PIN'), newPin);
+  newRole.addEventListener('change', () => { pinField.hidden = newRole.value !== 'manager'; });
+  const addMemberBtn = el('button', { class: 'ch-btn ch-btn--secondary', type: 'submit' }, 'Add');
   const memberForm = el('form', { class: 'rc-form-grid' },
     el('label', {}, el('span', { class: 'rc-label' }, 'Name'), newName),
     el('label', {}, el('span', { class: 'rc-label' }, 'Role'), newRole),
-    el('label', {}, el('span', { class: 'rc-label' }, 'PIN'), newPin),
+    pinField,
     el('div', {}, addMemberBtn));
   memberForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     addMemberBtn.disabled = true;
     try {
       const r = await RC.api('/api/admin/members', { method: 'POST', body: { name: newName.value, role: newRole.value, pin: newPin.value } });
-      showPin(r.name, r.pin);
+      if (r.pin) showPin(r.name, r.pin); else RC.toast(`${r.name} added. They sign in with the team PIN.`);
       newName.value = ''; newPin.value = '';
       await reload();
     } catch (e) { RC.toast(e.message, true); }
     addMemberBtn.disabled = false;
+  });
+
+  // Team PIN everyone shares
+  const teamPinShow = el('div', { class: 'rc-pinshow' });
+  const teamPinInput = el('input', { class: 'ch-input', type: 'text', inputmode: 'numeric', maxlength: '4', placeholder: 'New 4-digit PIN', 'aria-label': 'New team PIN' });
+  teamPinInput.addEventListener('input', () => { teamPinInput.value = teamPinInput.value.replace(/\D/g, '').slice(0, 4); });
+  const teamPinBtn = el('button', { class: 'ch-btn ch-btn--secondary', type: 'button' }, 'Change team PIN');
+  teamPinBtn.addEventListener('click', async () => {
+    teamPinBtn.disabled = true;
+    try {
+      await RC.api('/api/admin/settings', { method: 'POST', body: { team_pin: teamPinInput.value } });
+      teamPinInput.value = '';
+      RC.toast('Team PIN changed. Everyone uses the new one from now on.');
+      await reload();
+    } catch (e) { RC.toast(e.message, true); }
+    teamPinBtn.disabled = false;
+  });
+  const teamPinCard = el('div', { class: 'ch-callout rc-stack' },
+    el('span', { class: 'rc-label' }, 'Team PIN'),
+    teamPinShow,
+    el('p', { class: 'rc-fine' }, 'Hosts, bussers and runners all use this, then tap their name. Changing it doesn\u2019t sign anyone out mid-shift.'),
+    el('div', { class: 'rc-row' }, teamPinInput, teamPinBtn));
+
+  // Add a whole list at once
+  const bulk = el('textarea', { class: 'ch-input', rows: '5', placeholder: 'One name per line', 'aria-label': 'Names to add, one per line' });
+  const bulkBtn = el('button', { class: 'ch-btn ch-btn--secondary', type: 'button' }, 'Add everyone');
+  bulkBtn.addEventListener('click', async () => {
+    bulkBtn.disabled = true;
+    try {
+      const r = await RC.api('/api/admin/members/bulk', { method: 'POST', body: { names: bulk.value.split('\n') } });
+      bulk.value = '';
+      RC.toast(`Added ${r.added}.${r.skipped ? ` ${r.skipped} were already on the list.` : ''}`);
+      await reload();
+    } catch (e) { RC.toast(e.message, true); }
+    bulkBtn.disabled = false;
   });
 
   function showPin(name, pin) {
@@ -56,7 +93,7 @@
       el('td', {}, m.role === 'manager' ? 'Manager' : 'Team'),
       el('td', {}, m.active ? el('span', { class: 'ch-status' }, el('span', { class: 'ch-dot ch-dot--good' }), 'Active') : el('span', { class: 'rc-muted' }, 'Off')),
       el('td', {}, el('div', { class: 'rc-row' },
-        el('button', { class: 'ch-btn ch-btn--secondary rc-small', type: 'button', onclick: () => memberAction(m, { action: 'reset' }) }, 'New PIN'),
+        m.role === 'manager' ? el('button', { class: 'ch-btn ch-btn--secondary rc-small', type: 'button', onclick: () => memberAction(m, { action: 'reset' }) }, 'New PIN') : null,
         el('button', { class: 'ch-btn ch-btn--ghost rc-small', type: 'button', onclick: () => memberAction(m, { action: 'role', role: m.role === 'manager' ? 'team' : 'manager' }) },
           m.role === 'manager' ? 'Make team' : 'Make manager'),
         m.id !== me.id
@@ -206,8 +243,12 @@
     pinNote,
     el('section', { class: 'rc-section' },
       el('h2', { class: 'ch-title' }, 'Team'), el('div', { class: 'ch-rule' }),
-      el('p', { class: 'rc-sub' }, 'Hosts and bussers get a 4-digit PIN. Managers get 6 digits and can see reports and settings.'),
+      el('p', { class: 'rc-sub' }, 'Hosts, bussers and runners sign in with the team PIN, then tap their name. Managers get their own 6-digit PIN and can see reports and settings.'),
+      teamPinCard,
       memberForm,
+      el('details', { class: 'rc-section' },
+        el('summary', { class: 'rc-label' }, 'Add several people at once'),
+        el('div', { class: 'rc-stack' }, bulk, bulkBtn)),
       el('div', { class: 'ch-tablewrap rc-section', style: null },
         el('table', { class: 'ch-table' },
           el('thead', {}, el('tr', {}, el('th', {}, 'Name'), el('th', {}, 'Role'), el('th', {}, 'Status'), el('th', {}, ''))),
@@ -226,6 +267,7 @@
 
   async function reload() {
     data = await RC.api('/api/admin');
+    teamPinShow.textContent = data.settings.team_pin || 'Not set yet';
     renderTeam();
     renderRooms();
   }

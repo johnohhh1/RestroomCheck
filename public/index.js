@@ -13,7 +13,7 @@
         el('a', { class: 'ch-btn rc-block', href: '/setup' }, 'Set up the app')));
       return;
     }
-    app.append(RC.pinForm({ title: 'Sign in', sub: 'Managers use their 6-digit PIN. Team members use their 4-digit PIN.', onDone: go }));
+    app.append(RC.pinForm({ title: 'Sign in', sub: 'Managers: your 6-digit PIN. Team: the team PIN, then tap your name.', onDone: go }));
   } catch (e) {
     app.append(el('div', { class: 'ch-action' }, e.message));
   }
