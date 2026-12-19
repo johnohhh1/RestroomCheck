@@ -267,3 +267,28 @@ textarea.ch-input { min-height: 84px; resize: vertical; }
 .rc-names { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; padding: 2px; }
 @media (min-width: 520px) { .rc-names { grid-template-columns: 1fr 1fr; } }
 .rc-names .rc-choice { min-height: 54px; }
+
+
+/* ---- Dark mode readability ----
+   theme.css only flips navy text when the page sets data-theme="dark"; phones in system
+   dark mode need the same fixes, or titles and PINs end up navy on near-black. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ch-title, :root:not([data-theme="light"]) .ch-eyebrow, :root:not([data-theme="light"]) .ch-btn--secondary, :root:not([data-theme="light"]) .ch-btn--ghost, :root:not([data-theme="light"]) .ch-table tfoot td, :root:not([data-theme="light"]) .ch-footer strong, :root:not([data-theme="light"]) .rc-link { color: var(--ch-text); }
+  :root:not([data-theme="light"]) .ch-table tbody tr:nth-child(even):not(.ch-subhead) { background: rgba(255,255,255,.05); }
+  :root:not([data-theme="light"]) .ch-table thead th { background: #34368A; }
+  :root:not([data-theme="light"]) .ch-card--navy { background: #2D2F78; border-color: #3D3F96; }
+  :root:not([data-theme="light"]) .rc-pinshow, :root:not([data-theme="light"]) .ch-chip--watch { color: var(--ch-gold); }
+  :root:not([data-theme="light"]) .ch-callout { border-color: rgba(255,198,11,.55); }
+  :root:not([data-theme="light"]) .rc-top { border-bottom-color: rgba(255,255,255,.2); }
+  :root:not([data-theme="light"]) .rc-nav a[aria-current="page"] { border-color: rgba(255,255,255,.5); }
+  :root:not([data-theme="light"]) .rc-step-num { background: var(--ch-gold); color: var(--ch-navy); }
+}
+:root[data-theme="dark"] .ch-title, :root[data-theme="dark"] .ch-eyebrow, :root[data-theme="dark"] .ch-btn--secondary, :root[data-theme="dark"] .ch-btn--ghost, :root[data-theme="dark"] .ch-table tfoot td, :root[data-theme="dark"] .ch-footer strong, :root[data-theme="dark"] .rc-link { color: var(--ch-text); }
+:root[data-theme="dark"] .ch-table tbody tr:nth-child(even):not(.ch-subhead) { background: rgba(255,255,255,.05); }
+:root[data-theme="dark"] .ch-table thead th { background: #34368A; }
+:root[data-theme="dark"] .ch-card--navy { background: #2D2F78; border-color: #3D3F96; }
+:root[data-theme="dark"] .rc-pinshow, :root[data-theme="dark"] .ch-chip--watch { color: var(--ch-gold); }
+:root[data-theme="dark"] .ch-callout { border-color: rgba(255,198,11,.55); }
+:root[data-theme="dark"] .rc-top { border-bottom-color: rgba(255,255,255,.2); }
+:root[data-theme="dark"] .rc-nav a[aria-current="page"] { border-color: rgba(255,255,255,.5); }
+:root[data-theme="dark"] .rc-step-num { background: var(--ch-gold); color: var(--ch-navy); }
