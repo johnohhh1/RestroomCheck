@@ -23,6 +23,7 @@
     roomEl.textContent = info.restroom;
     document.title = `${info.restroom} \u00b7 Restroom Check`;
     view = info.me ? 'check' : 'login';
+    if (info.me) RC.push.sync().catch(() => {});
     render();
   }
 
@@ -33,12 +34,37 @@
   }
 
   function footer() {
-    return el('p', { class: 'rc-fine rc-center' },
-      `Signed in as ${info.me.name} \u00b7 `,
-      el('button', { class: 'rc-link', type: 'button', onclick: switchUser }, 'Not you? Switch'));
+    return el('div', {},
+      reminders(),
+      el('p', { class: 'rc-fine rc-center' },
+        `Signed in as ${info.me.name} \u00b7 `,
+        el('button', { class: 'rc-link', type: 'button', onclick: switchUser }, 'Not you? Switch')));
+  }
+
+  // Heads-up on this phone when a restroom is coming due (while on shift)
+  function reminders() {
+    const line = el('div', { class: 'rc-center rc-reminders' });
+    if (!RC.push.supported() || RC.push.needsInstall() || RC.push.blocked()) return line;
+    RC.push.current().then((sub) => {
+      if (sub) {
+        line.replaceChildren(el('p', { class: 'rc-fine' }, 'Reminders are on for this phone \u00b7 ',
+          el('button', { class: 'rc-link', type: 'button', onclick: async () => { await RC.push.disable().catch(() => {}); RC.toast('Reminders are off.'); render(); } }, 'Turn off')));
+      } else {
+        const b = el('button', { class: 'ch-btn ch-btn--secondary rc-small', type: 'button' }, 'Get reminders on this phone');
+        b.addEventListener('click', async () => {
+          b.disabled = true;
+          try { await RC.push.enable(); RC.toast('Reminders are on. You\u2019ll get a heads-up when a restroom is coming due.'); }
+          catch (e) { RC.toast(e.message, true); }
+          render();
+        });
+        line.replaceChildren(b);
+      }
+    }).catch(() => {});
+    return line;
   }
 
   async function switchUser() {
+    try { await RC.push.disable(); } catch { /* ignore */ }
     try { await RC.api('/api/logout', { method: 'POST' }); } catch { /* ignore */ }
     done = new Set();
     await load();

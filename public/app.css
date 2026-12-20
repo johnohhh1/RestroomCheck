@@ -292,3 +292,12 @@ textarea.ch-input { min-height: 84px; resize: vertical; }
 :root[data-theme="dark"] .rc-top { border-bottom-color: rgba(255,255,255,.2); }
 :root[data-theme="dark"] .rc-nav a[aria-current="page"] { border-color: rgba(255,255,255,.5); }
 :root[data-theme="dark"] .rc-step-num { background: var(--ch-gold); color: var(--ch-navy); }
+
+/* ---- Phone alerts card + who's on it ---- */
+.rc-pushcard { align-items: flex-start; }
+.rc-pushtext { flex: 1 1 260px; }
+.rc-pushnote { display: block; font-size: 13px; color: rgba(255,255,255,.82); margin-top: 4px; }
+.rc-alertbar .ch-btn--ghost { color: #fff; }
+.rc-onit { font-weight: 700; }
+.rc-onit::before { content: '\25CF  '; color: var(--ch-green); }
+.rc-reminders { margin: 18px 0 4px; }

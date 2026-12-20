@@ -14,14 +14,16 @@ binding = "DB"
 database_name = "restroom-check-605"
 database_id = "53f359f6-a42a-4089-9553-b7b849c74533"
 
-# Every 5 minutes: overdue alerts (old photos and login counters get cleaned up once a day)
+# Every 5 minutes: phone alerts (old photos and login counters get cleaned up once a day)
 [triggers]
 crons = ["*/5 * * * *"]
 
 [vars]
 TIMEZONE = "America/Detroit"
 STORE_NAME = "Chili's #605"
+SITE_URL = "https://restroom-check-605.john-olenski.workers.dev"
 
 # Secrets (set with `npx wrangler secret put NAME`, never put them in this file):
 #   APP_SECRET  - long random string, signs logins and scrambles PINs. Don't change it later.
 #   SETUP_CODE  - one-time code to create the first manager login
+#   VAPID_PUBLIC_KEY / VAPID_PRIVATE_JWK - the app's phone-alert key pair (see README)

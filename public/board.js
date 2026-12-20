@@ -9,15 +9,15 @@
   const issuesWrap = el('div', { class: 'rc-issues' });
   const issuesTitle = el('h2', { class: 'ch-title' }, 'Needs attention');
   const logBody = el('tbody');
-  const soundBtn = el('button', { class: 'ch-btn ch-btn--secondary rc-small', type: 'button' }, 'Turn on alerts');
-  const alertText = el('span', {}, 'Sound alerts are off on this screen.');
+  const soundBtn = el('button', { class: 'ch-btn ch-btn--secondary rc-small', type: 'button' }, 'Chime on this screen');
+  const pushCard = el('div', { class: 'rc-alertbar rc-pushcard' });
 
   app.append(
     RC.topbar('/board', me),
     el('div', { class: 'rc-title-row' },
       el('div', {}, el('h1', { class: 'ch-title' }, 'Right now'), el('div', { class: 'ch-rule' }))),
     statusLine,
-    el('div', { class: 'rc-alertbar' }, alertText, soundBtn),
+    pushCard,
     rooms,
     el('section', { class: 'rc-section' }, issuesTitle, el('div', { class: 'ch-rule' }), issuesWrap),
     el('section', { class: 'rc-section' },
@@ -27,23 +27,64 @@
           el('thead', {}, el('tr', {}, el('th', {}, 'Time'), el('th', {}, 'Restroom'), el('th', {}, 'Team member'), el('th', {}, 'Reset'))),
           logBody))));
 
-  // ---- alerts (sound + desktop notification) for this screen
+  // ---- phone alerts (real push, works with the app closed)
+  async function renderPush(busy) {
+    const on = !!(await RC.push.current().catch(() => null));
+    const btn = (label, cls, fn) => {
+      const b = el('button', { class: `ch-btn ${cls} rc-small`, type: 'button', disabled: busy || null }, label);
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        try { await fn(); } catch (e) { RC.toast(e.message, true); }
+        renderPush();
+      });
+      return b;
+    };
+    let status, note;
+    if (!RC.push.supported()) {
+      status = 'Not available in this browser.'; note = 'Use Chrome on Android, or Safari on iPhone with the app added to your Home Screen.';
+    } else if (RC.push.needsInstall()) {
+      status = 'Add this app to your Home Screen first.'; note = 'On iPhone: Share, then Add to Home Screen. Open it from there and turn alerts on.';
+    } else if (RC.push.blocked()) {
+      status = 'Blocked on this phone.'; note = 'Allow notifications for this app in your phone\u2019s settings, then come back here.';
+    } else if (on) {
+      status = 'On for this phone.'; note = me.role === 'manager'
+        ? 'You\u2019ll get overdue restrooms, on-time drops and new issues, every few minutes until someone taps On it. For a louder sound, open this app\u2019s notification settings on your phone.'
+        : 'You\u2019ll get a heads-up when a restroom is coming due while you\u2019re on shift.';
+    } else {
+      status = 'Off for this phone.'; note = me.role === 'manager'
+        ? 'Turn them on to get overdue restrooms, on-time drops and new issues, even with the app closed.'
+        : 'Turn them on to get a heads-up when a restroom is coming due.';
+    }
+    const actions = [];
+    if (RC.push.supported() && !RC.push.needsInstall() && !RC.push.blocked()) {
+      if (on) {
+        actions.push(btn('Send test alert', 'ch-btn--secondary', async () => { await RC.push.test(); RC.toast('Test sent. It should pop up in a few seconds.'); }));
+        actions.push(btn('Turn off', 'ch-btn--ghost', async () => { await RC.push.disable(); RC.toast('Phone alerts are off on this phone.'); }));
+      } else {
+        actions.push(btn('Turn on phone alerts', '', async () => { await RC.push.enable(); RC.toast('Phone alerts are on. Sending a test\u2026'); await RC.push.test(); }));
+      }
+    }
+    pushCard.replaceChildren(
+      el('div', { class: 'rc-pushtext' }, el('strong', {}, 'Phone alerts: '), status, el('span', { class: 'rc-pushnote' }, note)),
+      el('div', { class: 'rc-row' }, actions, soundBtn));
+  }
+  RC.push.sync().catch(() => {});
+  renderPush();
+
+  // ---- chime on this screen (handy on the office PC)
   let audio = null;
   let alertsOn = false;
   soundBtn.addEventListener('click', async () => {
     if (alertsOn) {
       alertsOn = false;
-      soundBtn.textContent = 'Turn on alerts';
-      alertText.textContent = 'Sound alerts are off on this screen.';
+      soundBtn.textContent = 'Chime on this screen';
+      RC.toast('Chime is off on this screen.');
       return;
     }
     try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); await audio.resume(); } catch { audio = null; }
-    if ('Notification' in window && Notification.permission === 'default') {
-      try { await Notification.requestPermission(); } catch { /* ignore */ }
-    }
     alertsOn = true;
-    soundBtn.textContent = 'Turn off alerts';
-    alertText.replaceChildren(el('strong', {}, 'Alerts on. '), 'This screen chimes when a restroom hits Miss or a new issue comes in.');
+    soundBtn.textContent = 'Chime off';
+    RC.toast('This screen chimes when a restroom hits Miss or a new issue comes in.');
     chime();
   });
   function chime() {
@@ -61,12 +102,8 @@
       o.stop(t + d + 0.22);
     });
   }
-  function alertUser(title, body) {
-    if (!alertsOn) return;
-    chime();
-    if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-      try { new Notification(title, { body }); } catch { /* ignore */ }
-    }
+  function alertUser() {
+    if (alertsOn) chime();
   }
 
   // ---- data + rendering
@@ -84,6 +121,8 @@
     const status = since <= t.watch * 60000 ? 'good' : since <= t.miss * 60000 ? 'watch' : 'miss';
     return { status, mins };
   }
+
+  const onItText = (o) => (o.until ? `Snoozed by ${o.who} until ${RC.time(o.until)}` : `${o.who} is on it`);
 
   function renderRooms() {
     const t = data.thresholds;
@@ -113,6 +152,7 @@
             : `Next due by ${RC.time(r.dueAt)}`)
           : null,
         el('p', { class: 'rc-meta' }, r.last ? `Last: ${RC.time(r.last)}${r.lastBy ? ' \u00b7 ' + r.lastBy : ''}` : 'No checks logged yet'),
+        r.onIt ? el('p', { class: 'rc-meta rc-onit' }, onItText(r.onIt)) : null,
         el('p', { class: 'rc-meta' }, `Today: ${r.onTimeToday === null ? '\u2014' : r.onTimeToday + '% on time'} \u00b7 ${r.checksToday} check${r.checksToday === 1 ? '' : 's'}`),
         r.openIssues ? el('p', { class: 'rc-meta rc-due-miss' }, `${r.openIssues} open issue${r.openIssues === 1 ? '' : 's'}`) : null);
     }));
@@ -151,6 +191,7 @@
           el('h3', {}, i.category),
           i.note ? el('p', {}, `\u201c${i.note}\u201d`) : null,
           i.by ? el('p', { class: 'rc-muted' }, `Flagged by ${i.by}`) : null,
+          i.onIt ? el('p', { class: 'rc-onit' }, onItText(i.onIt)) : null,
           i.hasPhoto ? el('img', { src: `/api/photo/${i.id}`, alt: `Photo of ${i.category}`, loading: 'lazy', onclick: (ev) => RC.viewPhoto(ev.currentTarget.src) }) : null),
         resolve);
     }));

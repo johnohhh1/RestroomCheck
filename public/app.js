@@ -187,8 +187,75 @@
   };
 
   RC.signOut = async function () {
+    try { await RC.push.disable(); } catch { /* ignore */ }
     try { await RC.api('/api/logout', { method: 'POST' }); } catch { /* ignore */ }
     location.href = '/';
+  };
+
+  // ---- Phone alerts (Web Push through the installed app or the browser)
+  const b64ToBytes = (s) => {
+    const p = (s + '='.repeat((4 - (s.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/');
+    return Uint8Array.from(atob(p), (c) => c.charCodeAt(0));
+  };
+  RC.push = {
+    supported: () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window,
+    // iPhone only allows alerts from an app added to the Home Screen
+    needsInstall: () => /iphone|ipad|ipod/i.test(navigator.userAgent)
+      && !(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) && !navigator.standalone,
+    blocked: () => 'Notification' in window && Notification.permission === 'denied',
+    async registration() {
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+      return reg;
+    },
+    async current() {
+      if (!RC.push.supported()) return null;
+      const reg = await navigator.serviceWorker.getRegistration('/');
+      return reg ? reg.pushManager.getSubscription() : null;
+    },
+    async enable() {
+      if (!RC.push.supported()) throw new Error('This browser can\u2019t do phone alerts. Use Chrome on Android, or Safari on iPhone.');
+      if (RC.push.needsInstall()) throw new Error('On iPhone, add this app to your Home Screen first (Share, then Add to Home Screen) and open it from there.');
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        throw new Error(perm === 'denied'
+          ? 'Notifications are blocked for this app. Allow them in your phone\u2019s settings, then try again.'
+          : 'Notifications weren\u2019t allowed. Tap the button again and choose Allow.');
+      }
+      const { key } = await RC.api('/api/push/key');
+      const reg = await RC.push.registration();
+      let sub = await reg.pushManager.getSubscription();
+      const want = b64ToBytes(key);
+      if (sub && sub.options && sub.options.applicationServerKey) {
+        const have = new Uint8Array(sub.options.applicationServerKey);
+        if (have.length !== want.length || have.some((v, i) => v !== want[i])) { await sub.unsubscribe(); sub = null; }
+      }
+      if (!sub) {
+        try {
+          sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want });
+        } catch (e) {
+          throw new Error(e && e.name === 'NotAllowedError'
+            ? 'Notifications are blocked for this app. Allow them in your phone\u2019s settings, then try again.'
+            : 'This phone couldn\u2019t turn on alerts. Close the app all the way, open it again and try once more.');
+        }
+      }
+      await RC.api('/api/push/subscribe', { method: 'POST', body: sub.toJSON() });
+      return sub;
+    },
+    async disable() {
+      const sub = await RC.push.current();
+      if (!sub) return;
+      try { await RC.api('/api/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }); } catch { /* ignore */ }
+      await sub.unsubscribe();
+    },
+    // Re-send this phone's subscription so the server knows who it belongs to now
+    async sync() {
+      const sub = await RC.push.current();
+      if (!sub) return false;
+      try { await RC.api('/api/push/subscribe', { method: 'POST', body: sub.toJSON() }); } catch { /* ignore */ }
+      return true;
+    },
+    test: () => RC.api('/api/push/test', { method: 'POST' }),
   };
 
   RC.topbar = function (active, me) {

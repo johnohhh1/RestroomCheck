@@ -145,7 +145,9 @@
     closed: el('input', { type: 'checkbox' }),
   }));
   const num = (min, max) => el('input', { class: 'ch-input', type: 'number', min: String(min), max: String(max), step: '1' });
-  const interval = num(10, 120), watch = num(5, 180), miss = num(10, 240), repeat = num(10, 240);
+  const interval = num(10, 120), watch = num(5, 180), miss = num(10, 240), repeat = num(5, 240);
+  const lowPct = num(50, 100), remind = num(0, 20);
+  const phonesLine = el('p', { class: 'rc-sub' });
   const split = el('input', { class: 'ch-input', type: 'time' });
   const items = el('textarea', { class: 'ch-input', rows: '7', 'aria-label': 'Checklist items, one per line' });
   const alertsOn = el('input', { type: 'checkbox' });
@@ -174,6 +176,7 @@
       hourInputs[d].closed.checked = !!h.closed;
     });
     interval.value = s.interval; watch.value = s.watch_after; miss.value = s.miss_after; repeat.value = s.repeat_after;
+    lowPct.value = s.low_pct; remind.value = s.remind_before;
     split.value = s.shift_split;
     items.value = s.items.join('\n');
     alertsOn.checked = s.alerts_on;
@@ -192,7 +195,6 @@
         el('label', {}, el('span', { class: 'rc-label' }, 'Check every (min)'), interval),
         el('label', {}, el('span', { class: 'rc-label' }, 'Watch after (min)'), watch),
         el('label', {}, el('span', { class: 'rc-label' }, 'Miss + alert after (min)'), miss),
-        el('label', {}, el('span', { class: 'rc-label' }, 'Repeat alert every (min)'), repeat),
         el('label', {}, el('span', { class: 'rc-label' }, 'Lunch ends at'), split))),
 
     el('section', { class: 'rc-section' },
@@ -202,16 +204,20 @@
 
     el('section', { class: 'rc-section' },
       el('h2', { class: 'ch-title' }, 'Phone alerts'), el('div', { class: 'ch-rule' }),
-      el('ol', { class: 'rc-sub' },
-        el('li', {}, 'Tap \u201cMake me a private link\u201d and save settings.'),
-        el('li', {}, 'Each manager installs the free ntfy app (iPhone or Android).'),
-        el('li', {}, 'In the app, tap +, and subscribe to the same link.'),
-        el('li', {}, 'Tap \u201cSend test alert\u201d to check it.')),
-      el('label', { class: 'rc-check' }, alertsOn, 'Send alerts for overdue restrooms and new issues'),
-      el('div', { class: 'rc-stack' },
-        el('label', {}, el('span', { class: 'rc-label' }, 'Alert link'), ntfy),
-        el('div', { class: 'rc-row' }, makeTopic, testBtn)),
-      el('p', { class: 'rc-fine' }, '*Anyone with the link can read alerts, so keep it private. Alerts only say which restroom and what\u2019s wrong, never guest info.')),
+      el('p', { class: 'rc-sub' }, 'Each person turns alerts on from the Board on their own phone. Managers get overdue restrooms, on-time drops and new issues, repeated until someone taps On it or Snooze. Hosts, bussers and runners get a heads-up when a restroom is coming due, only while they\u2019re on shift.'),
+      phonesLine,
+      el('label', { class: 'rc-check' }, alertsOn, 'Send phone alerts'),
+      el('div', { class: 'rc-form-grid' },
+        el('label', {}, el('span', { class: 'rc-label' }, 'Repeat manager alerts every (min)'), repeat),
+        el('label', {}, el('span', { class: 'rc-label' }, 'Alert when on-time drops below (%)'), lowPct),
+        el('label', {}, el('span', { class: 'rc-label' }, 'Team heads-up (min before due, 0 = off)'), remind)),
+      el('details', { class: 'rc-section' },
+        el('summary', { class: 'rc-label' }, 'Also send to the ntfy app (optional)'),
+        el('div', { class: 'rc-stack' },
+          el('p', { class: 'rc-sub' }, 'Only if a manager wants ntfy too. Make a link, save settings, then subscribe to the same link in the ntfy app.'),
+          el('label', {}, el('span', { class: 'rc-label' }, 'ntfy link'), ntfy),
+          el('div', { class: 'rc-row' }, makeTopic, testBtn),
+          el('p', { class: 'rc-fine' }, '*Anyone with the link can read those alerts, so keep it private.')))),
 
     el('div', { class: 'rc-section' }, saveBtn));
 
@@ -225,6 +231,7 @@
         method: 'POST',
         body: {
           hours, interval: interval.value, watch_after: watch.value, miss_after: miss.value, repeat_after: repeat.value,
+          low_pct: lowPct.value, remind_before: remind.value,
           shift_split: split.value, items: items.value.split('\n'), alerts_on: alertsOn.checked, ntfy_url: ntfy.value,
         },
       });
@@ -268,6 +275,8 @@
   async function reload() {
     data = await RC.api('/api/admin');
     teamPinShow.textContent = data.settings.team_pin || 'Not set yet';
+    const ph = data.phones || { manager: 0, team: 0 };
+    phonesLine.replaceChildren(el('strong', {}, 'Phones with alerts on: '), `${ph.manager} manager, ${ph.team} team.`);
     renderTeam();
     renderRooms();
   }

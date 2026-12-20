@@ -1,5 +1,5 @@
 // Restroom Check — Chili's #605
-// One Cloudflare Worker: JSON API + page routing + a 5-minute cron for overdue alerts.
+// One Cloudflare Worker: JSON API + page routing + a 5-minute cron that sends phone alerts (Web Push).
 
 const ITEMS_DEFAULT = [
   'Toilets and urinals flushed and clean',
@@ -18,7 +18,9 @@ const DEFAULTS = {
   interval: '30',      // minutes between checks
   watch_after: '30',   // minutes since last check before a restroom shows Watch
   miss_after: '45',    // minutes since last check before it shows Miss and alerts fire
-  repeat_after: '30',  // minutes between repeat overdue alerts
+  repeat_after: '5',   // minutes between repeat manager alerts (until someone taps On it / Snooze)
+  low_pct: '90',       // alert managers when a restroom's on-time % for the day drops below this
+  remind_before: '5',  // heads-up to the team this many minutes before a restroom is due (0 = off)
   shift_split: '16:00',// lunch vs dinner split for reports
   alerts_on: '1',
   ntfy_url: '',
@@ -29,6 +31,9 @@ const SESSION_MS = 14 * 3600e3;      // a login lasts one long shift
 const DAY_CUTOFF_MIN = 5 * 60;       // business day rolls over at 5:00 AM
 const MAX_PHOTO_CHARS = 1_400_000;   // ~1 MB JPEG as a data URL
 const MIN = 60_000;
+const TEAM_ACTIVE_MS = 4 * 3600e3;   // team reminders go to people who signed in or logged a check in the last 4 hours
+const SNOOZE_MS = 15 * MIN;
+const ACKED_FOR_GOOD = 8.64e15;      // "On it": quiet until the problem clears
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -81,6 +86,18 @@ async function route(req, env, ctx) {
     return json({ me, store: env.STORE_NAME || "Chili's" });
   }
 
+  // --- phone alerts (no login needed: the key is public, acks carry a signed token)
+  if (p === '/api/push/key' && method === 'GET') {
+    if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_JWK) throw new HttpError(503, 'Phone alerts aren\u2019t set up on the server yet.');
+    return json({ key: env.VAPID_PUBLIC_KEY });
+  }
+  if (p === '/api/push/ack' && method === 'POST') return pushAck(req, env);
+  if (p === '/api/push/unsubscribe' && method === 'POST') {
+    const b = await readJson(req, 4000);
+    await env.DB.prepare('DELETE FROM push_subs WHERE endpoint=?').bind(String(b.endpoint || '')).run();
+    return json({ ok: true });
+  }
+
   // --- team QR
   if ((m = p.match(new RegExp(`^/api/scan/${TOKEN}$`))) && method === 'GET') return scanInfo(req, env, s, m[1]);
   if ((m = p.match(new RegExp(`^/api/scan/${TOKEN}/check$`))) && method === 'POST') return scanCheck(req, env, s, m[1]);
@@ -97,14 +114,25 @@ async function route(req, env, ctx) {
   if (!me) throw new HttpError(401, 'Please sign in');
 
   if (p === '/api/board' && method === 'GET') return json(await board(env, s, tz, me, Date.now()));
+  if (p === '/api/push/subscribe' && method === 'POST') return pushSubscribe(req, env, me);
+  if (p === '/api/push/test' && method === 'POST') {
+    const r = await pushTo(env, { member: me.id }, () => ({
+      title: 'Test alert', body: 'Phone alerts are working on this phone.', tag: 'test', url: me.role === 'manager' ? '/board' : '/', ts: Date.now(),
+    }));
+    if (!r.total) throw new HttpError(400, 'Turn on phone alerts on this phone first.');
+    if (!r.sent) throw new HttpError(502, 'The phone\u2019s alert service didn\u2019t take it. Turn alerts off and on again.');
+    return json({ ok: true, sent: r.sent });
+  }
   if ((m = p.match(/^\/api\/photo\/(\d+)$/)) && method === 'GET') return photo(env, me, +m[1]);
 
   // --- managers only
   if (me.role !== 'manager') throw new HttpError(403, 'Managers only');
 
   if ((m = p.match(/^\/api\/issues\/(\d+)\/resolve$/)) && method === 'POST') {
-    await env.DB.prepare('UPDATE issues SET resolved_at=?, resolved_by=? WHERE id=? AND resolved_at IS NULL')
-      .bind(Date.now(), me.id, +m[1]).run();
+    await env.DB.batch([
+      env.DB.prepare('UPDATE issues SET resolved_at=?, resolved_by=? WHERE id=? AND resolved_at IS NULL').bind(Date.now(), me.id, +m[1]),
+      env.DB.prepare('DELETE FROM alert_state WHERE key=?').bind(`issue:${+m[1]}`),
+    ]);
     return json({ ok: true });
   }
   if (p === '/api/report' && method === 'GET') {
@@ -124,9 +152,9 @@ async function route(req, env, ctx) {
   if (p === '/api/admin/settings' && method === 'POST') return saveSettings(req, env);
   if (p === '/api/admin/test-alert' && method === 'POST') {
     const fresh = await getSettings(env);
-    if (!fresh.ntfy_url) throw new HttpError(400, 'Add an alert link first, then save.');
-    const ok = await notify(fresh, 'Test alert', `Restroom Check alerts are working for ${env.STORE_NAME || 'the store'}.`, {
-      priority: 'default', tags: 'white_check_mark', click: new URL('/board', req.url).toString(), force: true,
+    if (!fresh.ntfy_url) throw new HttpError(400, 'Add an ntfy link first, then save.');
+    const ok = await notify(env, fresh, 'Test alert', `Restroom Check alerts are working for ${env.STORE_NAME || 'the store'}.`, {
+      priority: 'default', tags: 'white_check_mark', force: true,
     });
     if (!ok) throw new HttpError(502, 'The alert service did not accept the message. Check the link.');
     return json({ ok: true });
@@ -285,6 +313,7 @@ async function login(req, env) {
   } else {
     return bad();
   }
+  await env.DB.prepare('UPDATE members SET last_seen=? WHERE id=?').bind(Date.now(), member.id).run();
   return json({ me: member }, 200, { 'set-cookie': sessionCookie(await makeSession(env, member), SESSION_MS / 1000) });
 }
 
@@ -306,7 +335,9 @@ async function getSettings(env) {
     interval: +raw.interval || 30,
     watch_after: +raw.watch_after || 30,
     miss_after: +raw.miss_after || 45,
-    repeat_after: +raw.repeat_after || 30,
+    repeat_after: +raw.repeat_after || 5,
+    low_pct: +raw.low_pct || 90,
+    remind_before: Number.isFinite(+raw.remind_before) ? +raw.remind_before : 5,
     shift_split: raw.shift_split || '16:00',
     alerts_on: raw.alerts_on === '1',
     ntfy_url: raw.ntfy_url || '',
@@ -331,16 +362,18 @@ async function saveSettings(req, env) {
     }
     out.hours = JSON.stringify(hours);
   }
-  const num = (k, lo, hi, label) => {
+  const num = (k, lo, hi, label, unit = 'minutes') => {
     if (b[k] === undefined) return;
     const v = Math.round(+b[k]);
-    if (!(v >= lo && v <= hi)) throw new HttpError(400, `${label} needs to be between ${lo} and ${hi} minutes.`);
+    if (!(v >= lo && v <= hi)) throw new HttpError(400, `${label} needs to be between ${lo} and ${hi}${unit === '%' ? '%' : ' ' + unit}.`);
     out[k] = String(v);
   };
   num('interval', 10, 120, 'Check every');
   num('watch_after', 5, 180, 'Watch after');
   num('miss_after', 10, 240, 'Miss after');
-  num('repeat_after', 10, 240, 'Repeat alerts');
+  num('repeat_after', 5, 240, 'Repeat manager alerts');
+  num('low_pct', 50, 100, 'The on-time alert', '%');
+  num('remind_before', 0, 20, 'The team heads-up');
   const watch = +(out.watch_after ?? b.watch_after ?? 30), miss = +(out.miss_after ?? b.miss_after ?? 45);
   if (out.watch_after || out.miss_after) {
     if (miss <= watch) throw new HttpError(400, 'Miss has to come after Watch.');
@@ -463,8 +496,13 @@ async function insertCheck(env, roomId, memberId, pick, now) {
   const dup = await env.DB.prepare('SELECT id, ts FROM checks WHERE restroom_id=? AND member_id=? AND ts>? ORDER BY ts DESC LIMIT 1')
     .bind(roomId, memberId, now - MIN).first();
   if (dup) return dup.ts;
-  await env.DB.prepare('INSERT INTO checks (restroom_id, member_id, ts, items, missed, complete) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(roomId, memberId, now, JSON.stringify(pick.done), JSON.stringify(pick.missed), pick.complete).run();
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO checks (restroom_id, member_id, ts, items, missed, complete) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(roomId, memberId, now, JSON.stringify(pick.done), JSON.stringify(pick.missed), pick.complete),
+    env.DB.prepare('UPDATE members SET last_seen=? WHERE id=?').bind(now, memberId),
+    // A fresh check ends any "due" or "overdue" alert for this restroom
+    env.DB.prepare('DELETE FROM alert_state WHERE key IN (?, ?)').bind(`due:${roomId}`, `overdue:${roomId}`),
+  ]);
   return now;
 }
 
@@ -495,14 +533,14 @@ async function scanIssue(req, env, ctx, s, token) {
     photo = b.photo;
   }
   const now = Date.now();
-  await env.DB.prepare('INSERT INTO issues (restroom_id, source, member_id, category, note, photo, created_at) VALUES (?, \'team\', ?, ?, ?, ?, ?)')
+  const ins = await env.DB.prepare('INSERT INTO issues (restroom_id, source, member_id, category, note, photo, created_at) VALUES (?, \'team\', ?, ?, ?, ?, ?)')
     .bind(rr.id, me.id, category, note || null, photo, now).run();
+  await env.DB.prepare('UPDATE members SET last_seen=? WHERE id=?').bind(now, me.id).run();
   const pick = pickItems(s, b.items);
   let ts = null;
   if (pick.done.length) ts = await insertCheck(env, rr.id, me.id, pick, now);
-  ctx.waitUntil(notify(s, `${plain(rr.name)} restroom: ${category}`, [note, `Reported by ${firstName(me.name)}`].filter(Boolean).join(' - '), {
-    priority: 'high', tags: 'warning', click: new URL('/board', req.url).toString(),
-  }));
+  ctx.waitUntil(alertNow(env, s, `issue:${ins.meta.last_row_id}`, String(ins.meta.last_row_id),
+    `${plain(rr.name)} restroom: ${category}`, [note, `Flagged by ${firstName(me.name)}`].filter(Boolean).join(' - ')));
   return json({ ok: true, loggedCheck: !!ts, ts });
 }
 
@@ -531,11 +569,10 @@ async function guestReport(req, env, ctx, s, token) {
   const recent = await env.DB.prepare("SELECT id FROM issues WHERE restroom_id=? AND source='guest' AND category=? AND resolved_at IS NULL AND created_at>?")
     .bind(rr.id, category, now - 10 * MIN).first();
   if (recent) return json({ ok: true });
-  await env.DB.prepare("INSERT INTO issues (restroom_id, source, category, note, created_at) VALUES (?, 'guest', ?, ?, ?)")
+  const ins = await env.DB.prepare("INSERT INTO issues (restroom_id, source, category, note, created_at) VALUES (?, 'guest', ?, ?, ?)")
     .bind(rr.id, category, note || null, now).run();
-  ctx.waitUntil(notify(s, `Guest report: ${plain(rr.name)} restroom`, [category, note].filter(Boolean).join(' - '), {
-    priority: 'urgent', tags: 'rotating_light', click: new URL('/board', req.url).toString(),
-  }));
+  ctx.waitUntil(alertNow(env, s, `issue:${ins.meta.last_row_id}`, String(ins.meta.last_row_id),
+    `Guest report: ${plain(rr.name)} restroom`, [category, note].filter(Boolean).join(' - ')));
   return json({ ok: true });
 }
 
@@ -594,13 +631,16 @@ async function board(env, s, tz, me, now) {
   const isOpen = !!win && now >= win.start && now < win.end;
   const from = dayStart(date, tz);
 
-  const [rooms, todays, lasts, issues] = await Promise.all([
+  const [rooms, todays, lasts, issues, acks] = await Promise.all([
     env.DB.prepare('SELECT id, name FROM restrooms WHERE active=1 ORDER BY sort, id').all(),
     env.DB.prepare('SELECT c.id, c.restroom_id, c.ts, c.complete, c.missed, m.name FROM checks c LEFT JOIN members m ON m.id=c.member_id WHERE c.ts>=? ORDER BY c.ts DESC LIMIT 300').bind(from).all(),
     // Per-restroom MAX uses the (restroom_id, ts) index, so it reads one row each, not the whole history
     env.DB.prepare('SELECT r.id AS restroom_id, (SELECT MAX(ts) FROM checks c WHERE c.restroom_id=r.id) AS ts FROM restrooms r WHERE r.active=1').all(),
     env.DB.prepare('SELECT i.id, i.restroom_id, i.source, i.category, i.note, i.created_at, (i.photo IS NOT NULL) AS has_photo, m.name FROM issues i LEFT JOIN members m ON m.id=i.member_id WHERE i.resolved_at IS NULL ORDER BY i.created_at DESC LIMIT 50').all(),
+    env.DB.prepare('SELECT a.key, a.acked_until, m.name FROM alert_state a JOIN members m ON m.id=a.acked_by WHERE a.acked_until>?').bind(now).all(),
   ]);
+  // Who tapped "On it" or "Snooze" on an alert
+  const ackBy = new Map(acks.results.map((a) => [a.key, { who: firstName(a.name), until: a.acked_until >= ACKED_FOR_GOOD ? null : a.acked_until }]));
   const lastBy = new Map(lasts.results.map((r) => [r.restroom_id, r.ts]));
   const nameBy = new Map(rooms.results.map((r) => [r.id, r.name]));
   const lastWho = new Map();
@@ -615,6 +655,7 @@ async function board(env, s, tz, me, now) {
       last: lastBy.get(r.id) || null, lastBy: lastWho.get(r.id) || null,
       checksToday: ts.length, onTimeToday: cov ? pct(cov) : null,
       openIssues: issues.results.filter((i) => i.restroom_id === r.id).length,
+      onIt: ackBy.get(`overdue:${r.id}`) || ackBy.get(`low:${r.id}`) || null,
     };
   });
 
@@ -628,6 +669,7 @@ async function board(env, s, tz, me, now) {
     issues: issues.results.map((i) => ({
       id: i.id, restroom: nameBy.get(i.restroom_id) || 'Restroom', source: i.source, category: i.category,
       note: i.note, at: i.created_at, hasPhoto: !!i.has_photo, by: i.source === 'team' ? firstName(i.name) : null,
+      onIt: ackBy.get(`issue:${i.id}`) || null,
     })),
     log: todays.results.slice(0, 120).map((c) => ({
       id: c.id, restroom: nameBy.get(c.restroom_id) || 'Restroom', ts: c.ts, by: firstName(c.name),
@@ -757,11 +799,14 @@ async function exportCsv(env, tz, from, to) {
 // ---------------------------------------------------------------- admin
 
 async function adminData(env, s) {
-  const [members, rooms] = await Promise.all([
+  const [members, rooms, phones] = await Promise.all([
     env.DB.prepare('SELECT id, name, role, active FROM members ORDER BY active DESC, role DESC, name').all(),
     env.DB.prepare('SELECT id, name, team_token, guest_token, sort, active FROM restrooms ORDER BY active DESC, sort, id').all(),
+    env.DB.prepare('SELECT m.role, COUNT(*) AS n FROM push_subs s JOIN members m ON m.id=s.member_id WHERE m.active=1 GROUP BY m.role').all(),
   ]);
-  return json({ members: members.results, restrooms: rooms.results, settings: publicSettings(s) });
+  const phoneCount = { manager: 0, team: 0 };
+  for (const r of phones.results) phoneCount[r.role] = r.n;
+  return json({ members: members.results, restrooms: rooms.results, settings: publicSettings(s), phones: phoneCount });
 }
 
 async function addMember(req, env) {
@@ -882,12 +927,12 @@ async function editRestroom(req, env, id) {
 
 const plain = (t) => String(t).replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[^\x20-\x7e]/g, '');
 
-async function notify(s, title, message, { priority = 'high', tags = '', click = '', force = false } = {}) {
+async function notify(env, s, title, message, { priority = 'high', tags = '', force = false } = {}) {
   if (!s.ntfy_url || (!s.alerts_on && !force)) return false;
   try {
     const headers = { Title: plain(title), Priority: priority };
     if (tags) headers.Tags = tags;
-    if (click) headers.Click = click;
+    if (env.SITE_URL) headers.Click = env.SITE_URL + '/board';
     const r = await fetch(s.ntfy_url, { method: 'POST', body: message || title, headers });
     return r.ok;
   } catch (e) {
@@ -896,32 +941,266 @@ async function notify(s, title, message, { priority = 'high', tags = '', click =
   }
 }
 
+// ---------------------------------------------------------------- phone alerts (Web Push)
+//
+// Encrypted pushes straight to the phone's own push service (Google, Apple, Mozilla, Microsoft),
+// signed with this app's VAPID key. Payload encryption follows RFC 8291 (aes128gcm).
+
+const PUSH_HOSTS = /^https:\/\/([a-z0-9-]+\.)*(fcm\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com)\//i;
+
+function validEndpoint(env, url) {
+  if (typeof url !== 'string' || url.length > 1000) return false;
+  if (PUSH_HOSTS.test(url)) return true;
+  return env.ALLOW_TEST_PUSH === '1' && /^http:\/\/127\.0\.0\.1:\d+\//.test(url); // local testing only
+}
+
+async function pushSubscribe(req, env, me) {
+  const b = await readJson(req, 4000);
+  const endpoint = b.endpoint;
+  const p256dh = String((b.keys && b.keys.p256dh) || '');
+  const auth = String((b.keys && b.keys.auth) || '');
+  if (!validEndpoint(env, endpoint)) throw new HttpError(400, 'This browser\u2019s alert service isn\u2019t supported. Try Chrome or Safari.');
+  if (!/^[A-Za-z0-9_-]{80,100}$/.test(p256dh) || !/^[A-Za-z0-9_-]{16,32}$/.test(auth)) throw new HttpError(400, 'Bad request');
+  await env.DB.prepare(
+    `INSERT INTO push_subs (member_id, endpoint, p256dh, auth, created_at, fails) VALUES (?, ?, ?, ?, ?, 0)
+     ON CONFLICT(endpoint) DO UPDATE SET member_id=excluded.member_id, p256dh=excluded.p256dh, auth=excluded.auth, fails=0`,
+  ).bind(me.id, endpoint, p256dh, auth, Date.now()).run();
+  await env.DB.prepare('UPDATE members SET last_seen=? WHERE id=?').bind(Date.now(), me.id).run();
+  return json({ ok: true });
+}
+
+const concatBytes = (...parts) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+};
+async function hmacBytes(key, data) {
+  const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', k, data));
+}
+
+async function encryptPayload(sub, plaintext) {
+  const uaPublic = unb64u(sub.p256dh);
+  const authSecret = unb64u(sub.auth);
+  const local = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey('raw', local.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPublic, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, local.privateKey, 256));
+  const prkKey = await hmacBytes(authSecret, shared);
+  const ikm = await hmacBytes(prkKey, concatBytes(enc.encode('WebPush: info\0'), uaPublic, asPublic, Uint8Array.of(1)));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const prk = await hmacBytes(salt, ikm);
+  const cek = (await hmacBytes(prk, concatBytes(enc.encode('Content-Encoding: aes128gcm\0'), Uint8Array.of(1)))).slice(0, 16);
+  const nonce = (await hmacBytes(prk, concatBytes(enc.encode('Content-Encoding: nonce\0'), Uint8Array.of(1)))).slice(0, 12);
+  const aes = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, aes, concatBytes(plaintext, Uint8Array.of(2))));
+  const header = new Uint8Array(21 + asPublic.length);
+  header.set(salt, 0);
+  new DataView(header.buffer).setUint32(16, 4096);
+  header[20] = asPublic.length;
+  header.set(asPublic, 21);
+  return concatBytes(header, sealed);
+}
+
+let vapidKey = null;
+const vapidCache = new Map();
+async function vapidJwt(env, audience) {
+  const hit = vapidCache.get(audience);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (hit && hit.exp - 600 > nowSec) return hit.jwt;
+  if (!vapidKey) {
+    vapidKey = await crypto.subtle.importKey('jwk', JSON.parse(env.VAPID_PRIVATE_JWK), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  }
+  const exp = nowSec + 12 * 3600;
+  const head = b64u(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const claims = b64u(enc.encode(JSON.stringify({ aud: audience, exp, sub: env.SITE_URL || 'mailto:alerts@example.com' })));
+  const sig = b64u(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, vapidKey, enc.encode(`${head}.${claims}`)));
+  const jwt = `${head}.${claims}.${sig}`;
+  vapidCache.set(audience, { jwt, exp });
+  return jwt;
+}
+
+async function webPush(env, sub, payload) {
+  const body = await encryptPayload(sub, enc.encode(JSON.stringify(payload)));
+  const u = new URL(sub.endpoint);
+  const r = await fetch(sub.endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `vapid t=${await vapidJwt(env, `${u.protocol}//${u.host}`)}, k=${env.VAPID_PUBLIC_KEY}`,
+      'Content-Encoding': 'aes128gcm',
+      'Content-Type': 'application/octet-stream',
+      TTL: '900',
+      Urgency: 'high',
+    },
+    body,
+  });
+  return r.status;
+}
+
+// audience: 'managers' | 'team' (signed in or checked in the last 4 hours) | { member: id }
+async function pushTo(env, audience, build) {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_JWK) return { total: 0, sent: 0, failed: 0 };
+  const base = 'SELECT s.id, s.member_id, s.endpoint, s.p256dh, s.auth, s.fails FROM push_subs s JOIN members m ON m.id=s.member_id WHERE m.active=1';
+  let stmt;
+  if (audience === 'managers') stmt = env.DB.prepare(`${base} AND m.role='manager'`);
+  else if (audience === 'team') stmt = env.DB.prepare(`${base} AND m.role='team' AND m.last_seen>?`).bind(Date.now() - TEAM_ACTIVE_MS);
+  else stmt = env.DB.prepare(`${base} AND s.member_id=?`).bind(audience.member);
+  const { results } = await stmt.all();
+  let sent = 0, failed = 0;
+  await Promise.all(results.map(async (sub) => {
+    let status = 0;
+    try { status = await webPush(env, sub, await build(sub)); } catch (e) { console.error('push failed', e && e.message); }
+    if (status >= 200 && status < 300) {
+      sent++;
+      await env.DB.prepare('UPDATE push_subs SET last_ok_at=?, fails=0 WHERE id=?').bind(Date.now(), sub.id).run();
+    } else {
+      failed++;
+      // 404/410: the phone turned alerts off or reinstalled. Drop it. Other errors: drop after 10 in a row.
+      if (status === 404 || status === 410 || sub.fails >= 9) await env.DB.prepare('DELETE FROM push_subs WHERE id=?').bind(sub.id).run();
+      else await env.DB.prepare('UPDATE push_subs SET fails=fails+1 WHERE id=?').bind(sub.id).run();
+    }
+  }));
+  return { total: results.length, sent, failed };
+}
+
+// "On it" / "Snooze" buttons on a manager alert carry this signed token, so they work without a login.
+async function ackToken(env, key, episode, memberId) {
+  const p = b64u(enc.encode(JSON.stringify({ k: key, e: episode, m: memberId, x: Date.now() + 12 * 3600e3 })));
+  return `${p}.${await sign(env, 'ack:' + p)}`;
+}
+
+async function pushAck(req, env) {
+  const b = await readJson(req, 3000);
+  const [p, sig] = String(b.token || '').split('.');
+  if (!p || !sig || sig !== (await sign(env, 'ack:' + p))) throw new HttpError(400, 'Bad request');
+  let d;
+  try { d = JSON.parse(new TextDecoder().decode(unb64u(p))); } catch { throw new HttpError(400, 'Bad request'); }
+  if (!d || d.x < Date.now()) throw new HttpError(410, 'That alert is too old.');
+  const row = await env.DB.prepare('SELECT episode FROM alert_state WHERE key=?').bind(d.k).first();
+  if (!row || row.episode !== d.e) return json({ ok: true, stale: true });
+  const now = Date.now();
+  const until = b.action === 'snooze' ? now + SNOOZE_MS : ACKED_FOR_GOOD;
+  await env.DB.prepare('UPDATE alert_state SET acked_until=?, acked_by=?, updated_at=? WHERE key=?').bind(until, d.m || null, now, d.k).run();
+  return json({ ok: true });
+}
+
+function alertPayload(a) {
+  return { title: a.title, body: a.body, tag: a.key, url: a.url || '/board', ts: Date.now(), sticky: a.audience === 'managers' };
+}
+
+async function sendAlert(env, s, a) {
+  const res = await pushTo(env, a.audience, async (sub) => {
+    const payload = alertPayload(a);
+    if (a.audience === 'managers') payload.ack = await ackToken(env, a.key, a.episode, sub.member_id);
+    return payload;
+  });
+  // Optional ntfy copy, first alert only (ntfy can keep ringing on its own)
+  if (a.audience === 'managers' && a.first) await notify(env, s, a.title, a.body, { priority: 'urgent' });
+  return res;
+}
+
+// Right away, for a brand-new issue; the 5-minute timer handles repeats.
+async function alertNow(env, s, key, episode, title, body) {
+  if (!s.alerts_on) return;
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO alert_state (key, episode, last_sent, count, acked_until, updated_at) VALUES (?, ?, ?, 1, 0, ?)
+     ON CONFLICT(key) DO UPDATE SET episode=excluded.episode, last_sent=excluded.last_sent, count=1, acked_until=0, acked_by=NULL, updated_at=excluded.updated_at`,
+  ).bind(key, episode, now, now).run();
+  await sendAlert(env, s, { key, episode, audience: 'managers', title, body, first: true });
+}
+
+// What should be alerting right now. Each entry: key, episode (changes when it's a new problem), audience, text.
+async function wantedAlerts(env, s, tz, now) {
+  const want = new Map();
+  const date = bizDate(now, tz);
+  const win = windowFor(date, s, tz);
+  const open = !!win && now >= win.start && now < win.end;
+  if (open) {
+    const [rooms, todays] = await Promise.all([
+      env.DB.prepare('SELECT r.id, r.name, r.team_token, (SELECT MAX(ts) FROM checks c WHERE c.restroom_id=r.id) AS last FROM restrooms r WHERE r.active=1').all(),
+      env.DB.prepare('SELECT restroom_id, ts FROM checks WHERE ts>=? ORDER BY ts').bind(dayStart(date, tz)).all(),
+    ]);
+    for (const r of rooms.results) {
+      const name = plain(r.name);
+      const st = roomStatus(win, s, r.last, now);
+      const base = Math.max(r.last || 0, win.start);
+      const mins = Math.round(st.since / MIN);
+      const lastToday = r.last && r.last >= win.start;
+      if (s.remind_before > 0 && st.status !== 'miss' && st.since >= (s.interval - s.remind_before) * MIN) {
+        want.set(`due:${r.id}`, {
+          key: `due:${r.id}`, episode: String(base), audience: 'team', once: true, url: `/r/${r.team_token}`,
+          title: `${name} restroom is due`,
+          body: `Check and reset it by ${fmtTime(base + s.interval * MIN, tz)}.${lastToday ? ` Last check ${fmtTime(r.last, tz)}.` : ''}`,
+        });
+      }
+      if (st.status === 'miss') {
+        want.set(`overdue:${r.id}`, {
+          key: `overdue:${r.id}`, episode: String(base), audience: 'managers',
+          title: `${name} restroom is overdue`,
+          body: lastToday ? `No check in ${mins} min (last at ${fmtTime(r.last, tz)}).` : `No check yet since opening (${mins} min).`,
+        });
+      }
+      const ts = todays.results.filter((c) => c.restroom_id === r.id).map((c) => c.ts);
+      const cov = coverage(win, s, ts, now);
+      const p = pct(cov);
+      if (p !== null && p < s.low_pct) {
+        want.set(`low:${r.id}`, {
+          key: `low:${r.id}`, episode: date, audience: 'managers',
+          title: `${name} is at ${p}% on time`,
+          body: `${cov.hit} of ${cov.due} check windows made today. Goal is ${s.low_pct}%.`,
+        });
+      }
+    }
+    const { results: issues } = await env.DB.prepare(
+      'SELECT i.id, i.source, i.category, r.name FROM issues i JOIN restrooms r ON r.id=i.restroom_id WHERE i.resolved_at IS NULL',
+    ).all();
+    for (const i of issues) {
+      want.set(`issue:${i.id}`, {
+        key: `issue:${i.id}`, episode: String(i.id), audience: 'managers',
+        title: `${i.source === 'guest' ? 'Guest report: ' : ''}${plain(i.name)} restroom`,
+        body: `${i.category}. Still open.`,
+      });
+    }
+  }
+  return { want, open };
+}
+
 async function runCron(env, now) {
   const s = await getSettings(env);
   const tz = env.TIMEZONE || 'America/Detroit';
-  const win = windowFor(bizDate(now, tz), s, tz);
   const sent = [];
-  if (win && now >= win.start && now < win.end && s.alerts_on && s.ntfy_url) {
-    const { results } = await env.DB.prepare(
-      'SELECT r.id, r.name, r.last_alert_at, (SELECT MAX(ts) FROM checks c WHERE c.restroom_id=r.id) AS last FROM restrooms r WHERE r.active=1',
-    ).all();
-    for (const r of results) {
-      const st = roomStatus(win, s, r.last, now);
-      if (st.status !== 'miss') continue;
-      const base = Math.max(r.last || 0, win.start);
-      const fresh = !r.last_alert_at || r.last_alert_at < base;
-      const repeat = r.last_alert_at && now - r.last_alert_at >= s.repeat_after * MIN;
-      if (!fresh && !repeat) continue;
-      const mins = Math.round(st.since / MIN);
-      const msg = r.last && r.last >= win.start
-        ? `No check in ${mins} min (last at ${fmtTime(r.last, tz)}).`
-        : `No check yet since opening (${mins} min).`;
-      const ok = await notify(s, `${plain(r.name)} restroom is overdue`, msg, { priority: 'high', tags: 'hourglass' });
-      if (ok) {
-        await env.DB.prepare('UPDATE restrooms SET last_alert_at=? WHERE id=?').bind(now, r.id).run();
-        sent.push(r.name);
+  if (s.alerts_on) {
+    const { want, open } = await wantedAlerts(env, s, tz, now);
+    const { results } = await env.DB.prepare('SELECT * FROM alert_state').all();
+    const states = new Map(results.map((r) => [r.key, r]));
+    const ops = [];
+    for (const a of want.values()) {
+      let st = states.get(a.key);
+      if (!st || st.episode !== a.episode) st = { key: a.key, episode: a.episode, last_sent: 0, count: 0, acked_until: 0, acked_by: null };
+      const due = a.once
+        ? st.count === 0
+        : now >= st.acked_until && now - st.last_sent >= s.repeat_after * MIN - 30_000; // 30s slack for timer jitter
+      if (due) {
+        const r = await sendAlert(env, s, { ...a, first: st.count === 0 });
+        st.last_sent = now;
+        st.count += 1;
+        sent.push(`${a.key} -> ${r.sent}/${r.total}`);
       }
+      ops.push(env.DB.prepare(
+        `INSERT INTO alert_state (key, episode, last_sent, count, acked_until, acked_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET episode=excluded.episode, last_sent=excluded.last_sent, count=excluded.count,
+           acked_until=excluded.acked_until, acked_by=excluded.acked_by, updated_at=excluded.updated_at`,
+      ).bind(st.key, st.episode, st.last_sent, st.count, st.acked_until, st.acked_by, now));
     }
+    // Problems that cleared up stop alerting. Open issues keep their state overnight so "On it" sticks.
+    for (const key of states.keys()) {
+      if (want.has(key)) continue;
+      if (key.startsWith('issue:') && !open) continue;
+      ops.push(env.DB.prepare('DELETE FROM alert_state WHERE key=?').bind(key));
+    }
+    if (ops.length) await env.DB.batch(ops);
   }
   // housekeeping, once a day around 5 AM
   const lp = tzParts(now, tz);
@@ -931,4 +1210,3 @@ async function runCron(env, now) {
   ]);
   return sent;
 }
-
